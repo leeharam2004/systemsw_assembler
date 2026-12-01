@@ -59,3 +59,5 @@ class OperPseudo(Oper):
     def __init__(self, name: str):
             super.__init__(name, type = InsType.PSEUDO)
 
+
+# 0x008 ~ 00f 0  
