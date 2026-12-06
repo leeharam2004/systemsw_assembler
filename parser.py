@@ -14,11 +14,12 @@ Sanity Check 어떻게할지 모르겠음 - 정해야됨
 
 DEBUG = True
 
+
 from abc import ABC, abstractmethod
 
+from common import AsmError
 
 class Parser(ABC):
-
     @abstractmethod
     def parse_line(self, op, args):
         pass
@@ -26,12 +27,12 @@ class Parser(ABC):
 class InstructionParser(Parser):
     def parse_line(self, op, args):
         # TODO: 아직 안만듦
-        print("instruction:", op, args)
+        if DEBUG: print("instruction:", op, args)
 
 class DirectiveParser(Parser):
     def parse_line(self, op, args):
         # TODO: 아직 안만듦
-        print("directive:", op, args)
+        if DEBUG: print("directive:", op, args)
 
 
 '''
@@ -46,7 +47,7 @@ class DirectiveParser(Parser):
 '''
 def parse(file_in_path):
     with open(file_in_path, "r", encoding="utf-8") as file:
-        for line in file:   
+        for line in file:
             line = line.split('#', 1)[0] # 주석 제거
             if not line:
                 continue
@@ -58,7 +59,7 @@ def parse(file_in_path):
             line = line.strip()
 
             if label:
-                print("label:", label)
+                if DEBUG: print("label:", label)
                 #TODO:여기다가 label 주소 저장하는거 써야될듯?
                 #어케할지 모르겠다
 
