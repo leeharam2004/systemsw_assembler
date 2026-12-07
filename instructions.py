@@ -27,7 +27,6 @@ class InsEntry:
     type: InsType
     section: str
     faddress: int
-    label: Optional[str] = None
     rd: Optional[int] = None   # 5bit
     rs1: Optional[int] = None  # 5bit
     rs2: Optional[int] = None  # 5bit
@@ -37,10 +36,19 @@ class InsEntry:
 class SymEntry:
     defined: bool
     section: Optional[str] = None # 시간없음, str로 possible values [text, data, bss] or None
-    faddress: Optional[int] = None
-    ins: Optional[InsEntry] = None
+    faddress: Optional[int] = None # fake(상대)address
     is_directive: bool = False # False면 label
+
+    # 일단 지금은 이거만 defined상관없이 값을 가질수 있음
     is_global: bool = False
+
+    def define(self, section = None, faddress = None, is_directive = False):
+        if self.defined:
+            raise RuntimeError("define called twice")
+        self.section = section
+        self.faddress = faddress
+        self.is_directive = is_directive
+        self.defined = True
 
 '''
 TODO:
@@ -89,6 +97,10 @@ class OperJ(Oper):
 
 class OperPseudo(Oper):
     type = InsType.PSEUDO
+    def __init__(self, name: str, operands: list[OperandType], *, split_thresh = 0): # 0~0xffff ffff까지중 하나씩만 켜질수있음, 비트 and가 참이면 2명령, 0xffff ffff이면 무조건 2명령 (비트단위!!)
+        self.split_thresh = split_thresh
+        super().__init__(self, name, operands)
+
     def build_machine_code(self, ):
         pass
 

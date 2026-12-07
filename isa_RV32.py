@@ -10,7 +10,7 @@ from instructions import OperR, OperI, OperS, OperB, OperU, OperJ, OperPseudo
 
 _OPTAB_LIST = [
     OperR("add", [rd, rs1, rs2]),
-    OperPseudo("li", [rd, imm]),
+    OperPseudo("li", [rd, imm], split_thresh = 0xfffff000),
 ]
 OPTAB = {op.name: op for op in _OPTAB_LIST}
 
