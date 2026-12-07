@@ -44,7 +44,7 @@ class Parser(ABC):
 
     @abstractmethod
     def parse_line(self, name, args):
-        # TODO: 여기(이 메서드의 모든 구현)서 sanitization 진행해야됨
+        # TODO: 여기(이 메서드의 모든 구현)서 sanitization 진행해야됨 여기서 하는게 아니라 child class 모두에서 현재 0/3
         pass
 
 class InstructionParser(Parser):
@@ -52,23 +52,15 @@ class InstructionParser(Parser):
         if Parser.current_mode != 'text':
             if DEBUG == 2:
                 print("--Instruction-- Not in text mode")
+                return
+            raise AsmError(self.line_no, "명령어는 텍스트 모드에서만 사용 가능합니다.")
 
         op = OPTAB.get(name)
         if op is None:
-            if DEBUG == 2:
-                print(f"--instruction-- {name} passed")
-                return
-            raise AsmError(self.line_no)
+            raise AsmError(self.line_no, f"--instruction-- {name} missing")
 
-        # if Parser.current_label is not None: 민라ㅓㅈㅂㄷ러ㅣㅏㅓㅣ수정!!!!!!!!!1
-        #     label = Parser.current_label
-        #     Parser.current_label = None
-        else: label = None
 
-        entry = InsEntry(name=name, line=self.line_no, type=op.type, label=label)
-
-        if label is not None:
-            Parser.shared_sym_table[label].ins = entry
+        entry = InsEntry(name=name, line=self.line_no, type=op.type, section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
 
 
         if len(args) != len(op.operands):
@@ -78,41 +70,43 @@ class InstructionParser(Parser):
             if ot != OT.imm:
                 value = REGS.get(value)
                 if value is None:
-                    if DEBUG == 2:
-                        print(f"--instruction--wtf?? tsnotsupposedtodothis {ot.name}")
-                        return
-                    raise AsmError(self.line_no)
+                    raise AsmError(self.line_no, f"--instruction debug--wtf?? tsnotsupposedtodothis {ot.name}")
             setattr(entry, ot.name, value)
 
         Parser.shared_ins_table.append(entry)
+        if entry.type == InsType.PSEUDO:
+            #TODO: size 결정 어떻게??
+            Parser.locctr[Parser.current_mode] += 8 # TODO:Remove ASAP
+        else:
+            Parser.locctr[Parser.current_mode] += 4
 
         if DEBUG: print("instruction:", op.name, entry)
 
 class DirectiveParser(Parser):
     def parse_line(self, op, args):
-        # TODO: 아직 안만듦
         if op[0] == ".":
             op = op[1:]
         else:
-            if DEBUG == 2:
-                print("--directive-- something is wrong")
-                return
-            raise AsmError(self.line_no)
+            raise AsmError(self.line_no, "--directive debug-- something is wrong")
 
         if op in ['text', 'data', 'bss']:
             Parser.current_mode = op
             return
 
-        if op in ['equ', 'global', 'globl']:
+        elif op in ['equ', 'global', 'globl']:
             if op == 'equ':
-                Parser.shared_sym_table[args[0]] = SymEntry(defined=True, address=int(args[1], 0), is_directive=True) # try-catch!! args size 확인/검증!!
+                Parser.shared_sym_table[args[0]] = SymEntry(defined=True, faddress=int(args[1], 0), is_directive=True) # try-catch!! args size 확인/검증!!
             else:
                 for arg in args:
                     if arg in Parser.shared_sym_table:
                         Parser.shared_sym_table[arg].is_global=True
                     else:
-                        Parser.shared_sym_table = SymEntry(defined = False, is_directive=True, is_global=True)
+                        Parser.shared_sym_table[arg] = SymEntry(defined=False, is_global=True)
 
+        # TODO: 나머지 지시어도 받아야됨
+        
+        else:
+            raise AsmError(self.line_no, "잘못된 Directive: {op}")
 
         
 
@@ -122,9 +116,12 @@ class LabelParser(Parser):
     def parse_line(self, name, args):
         if name in Parser.shared_sym_table:
             if Parser.shared_sym_table[name].defined:
-                _parser_error(self.line_no, "label 중복")
-                return
+                raise AsmError(self.line_no, "label 중복")
             else:
+                Parser.shared_sym_table[name].define(section=Parser.current_mode, fadress=Parser.locctr[Parser.current_mode])
+    
+        else:
+            Parser.shared_sym_table[name] = SymEntry(defined=True, section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
             
             
 
