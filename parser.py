@@ -24,7 +24,11 @@ from abc import ABC, abstractmethod
 from common import AsmError
 from instructions import InsType, InsEntry, SymEntry
 from instructions import OperandType as OT
-from isa_RV32 import OPTAB, REGS, PSEUDO
+import re
+import ast
+from isa_RV32 import OPTAB, REGS, CSRS, PSEUDO
+
+_MEM_RE = re.compile(r'([^()]*)\(\s*([A-Za-z0-9_]+)\s*\)')
 
 DATA_DIRECTIVES = ('byte', 'half', 'word', 'ascii', 'asciz', 'space', 'align')
 
@@ -48,20 +52,53 @@ def _unescape(body, line_no):
     return ''.join(out)
 
 def _to_int(tok, line_no):
-    """숫자 / 'A' 문자 / 이미 정의된 .equ 심볼 -> int, 라벨 등 지금 모르는 이름이면 None"""
-    if len(tok) >= 3 and tok[0] == tok[-1] == "'":
-        ch = _unescape(tok[1:-1], line_no)
-        if len(ch) != 1:
-            raise AsmError(line_no, f"문자 리터럴은 한 글자만: {tok}")
-        return ord(ch)
+    """숫자 / 'A' 문자 / 정의된 .equ 심볼 / 그걸로 만든 상수식(1 << IRQ_KEY 등) -> int
+    라벨처럼 지금 값을 모르는 이름이 들어 있으면 None"""
+    tok = tok.strip()
     try:
-        return int(tok, 0)
-    except ValueError:
-        pass
-    sym = Parser.shared_sym_table.get(tok)
-    if sym is not None and sym.defined and sym.is_directive:   # .equ
-        return sym.faddress
-    return None
+        tree = ast.parse(tok, mode='eval')
+    except SyntaxError:
+        raise AsmError(line_no, f"잘못된 값: {tok}")
+    try:
+        return _eval_const(tree.body, line_no, tok)
+    except _Unknown:
+        return None
+
+class _Unknown(Exception):
+    """식 안에 아직 값을 모르는 이름(라벨 등)이 있음"""
+
+_BINOPS = {
+    ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
+    ast.Div: None, ast.FloorDiv: None, ast.Mod: lambda a, b: a % b,
+    ast.LShift: lambda a, b: a << b, ast.RShift: lambda a, b: a >> b,
+    ast.BitAnd: lambda a, b: a & b, ast.BitOr: lambda a, b: a | b, ast.BitXor: lambda a, b: a ^ b,
+}
+_UNOPS = {ast.USub: lambda a: -a, ast.UAdd: lambda a: a, ast.Invert: lambda a: ~a}
+
+def _eval_const(node, line_no, tok):
+    """파이썬 ast로 파싱한 식을 정수/문자/심볼/사칙·비트 연산만 허용해서 계산"""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, int) and not isinstance(node.value, bool):
+            return node.value
+        if isinstance(node.value, str) and len(node.value) == 1:   # 'A', '\n'
+            return ord(node.value)
+    elif isinstance(node, ast.Name):
+        sym = Parser.shared_sym_table.get(node.id)
+        if sym is not None and sym.defined and sym.is_directive:   # .equ
+            return sym.faddress
+        raise _Unknown
+    elif isinstance(node, ast.UnaryOp) and type(node.op) in _UNOPS:
+        return _UNOPS[type(node.op)](_eval_const(node.operand, line_no, tok))
+    elif isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+        a = _eval_const(node.left, line_no, tok)
+        b = _eval_const(node.right, line_no, tok)
+        if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and b == 0:
+            raise AsmError(line_no, f"0으로 나눔: {tok}")
+        if isinstance(node.op, (ast.Div, ast.FloorDiv)):
+            q = abs(a) // abs(b)                       # 어셈블러처럼 0 쪽으로 자르는 나눗셈
+            return q if (a < 0) == (b < 0) else -q
+        return _BINOPS[type(node.op)](a, b)
+    raise AsmError(line_no, f"잘못된 값: {tok}")
 
 def _split_args(rest):
     """',' 로 나누되 "..." / '...' 안의 ',' 는 무시"""
@@ -84,6 +121,33 @@ def _split_args(rest):
     args.append(''.join(cur).strip())
     return args
 
+def _split_mem_operands(args, op):
+    """'off(reg)' 하나를 [off, reg] 두 개로. 순서는 op 선언(imm, rs1 중 뭐가 먼저인지)을 따름"""
+    out = []
+    for tok in args:
+        m = _MEM_RE.fullmatch(tok)
+        if m:
+            off = m.group(1).strip() or '0'
+            reg = m.group(2).strip()
+            if OT.rs1 in op.operands and OT.imm in op.operands \
+                    and op.operands.index(OT.rs1) < op.operands.index(OT.imm):
+                out += [reg, off]      # jalr rd, off(rs1) -> [rd, rs1, imm]
+            else:
+                out += [off, reg]      # lw rd, off(rs1)   -> [rd, imm, rs1]
+        else:
+            out.append(tok)
+    return out
+
+def _check_imm(e):
+    """숫자로 정해진 imm이 그 명령어 형식의 범위 안인지 (라벨은 pass 2에서 검사)"""
+    if e.imm is None:
+        return
+    lo, hi = OPTAB[e.name].imm_range or (None, None)
+    if lo is not None and not lo <= e.imm <= hi:
+        raise AsmError(e.line, f"'{e.name}' imm 범위 초과: {e.imm} ({lo}~{hi})")
+    if e.type in (InsType.B, InsType.J) and e.imm % 2:
+        raise AsmError(e.line, f"'{e.name}' 오프셋은 짝수여야 합니다: {e.imm}")
+
 
 class Parser(ABC):
     shared_ins_table = []
@@ -104,56 +168,61 @@ class Parser(ABC):
 
 class InstructionParser(Parser):
     def parse_line(self, name, args):
+        ln = self.line_no
         if Parser.current_mode != 'text':
-            if DEBUG == 2:
-                print("--Instruction-- Not in text mode")
-                return
-            raise AsmError(self.line_no, "명령어는 텍스트 모드에서만 사용 가능합니다.")
+            raise AsmError(ln, "명령어는 텍스트 모드에서만 사용 가능합니다.")
 
         # jal label / jalr rs 처럼 같은 이름인데 피연산자 개수가 다른 가상 명령어는 "이름/개수"로 먼저 찾음
-        op = OPTAB.get(f"{name}/{len(args)}") or OPTAB.get(name)
+        key = f"{name}/{len(args)}"
+        op = OPTAB.get(key) or OPTAB.get(name)
         if op is None:
-            raise AsmError(self.line_no, f"--instruction-- {name} missing")
+            raise AsmError(ln, f"알 수 없는 명령어: {name}")
 
-
-        entry = InsEntry(name=op.name, line=self.line_no, type=op.type, section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
-
-
+        args = _split_mem_operands(args, op)
         if len(args) != len(op.operands):
-            raise AsmError(self.line_no, f"'{name}' needs {len(op.operands)} operands")
+            raise AsmError(ln, f"'{name}'의 피연산자는 {len(op.operands)}개여야 합니다 (받은 것: {len(args)}개)")
 
-        for ot, value in zip(op.operands, args):   # args = 파싱한 숫자들
+        entry = InsEntry(name=op.name, line=ln, type=op.type,
+                         section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
+
+        for ot, tok in zip(op.operands, args):
             if ot == OT.imm:
-                tok = value
-                value = _to_int(tok, self.line_no)   # 숫자 / 'A' / .equ
+                value = _to_int(tok, ln)
                 if value is None:
                     if not tok.isidentifier():
-                        raise AsmError(self.line_no, f"잘못된 값: {tok}")
-                    entry.symbol = tok                # 라벨 -> 주소는 pass 2에서
-            else:
-                value = REGS.get(value)
+                        raise AsmError(ln, f"잘못된 값: {tok}")
+                    entry.symbol = tok          # 라벨 -> pass 2에서 해결
+            elif ot == OT.csr:
+                value = CSRS.get(tok)
                 if value is None:
-                    raise AsmError(self.line_no, f"--instruction debug--wtf?? tsnotsupposedtodothis {ot.name}")
+                    value = _to_int(tok, ln)
+                if value is None or not 0 <= value <= 0xFFF:
+                    raise AsmError(ln, f"알 수 없는 CSR: {tok}")
+            else:
+                value = REGS.get(tok)
+                if value is None:
+                    raise AsmError(ln, f"잘못된 레지스터: {tok}")
             setattr(entry, ot.name, value)
 
-        # 가상 명령어면 실제 명령어 1~2개로 확장, 실제 명령어면 그대로 1개
+        # 가상 명령어면 실제 명령어 여러 개로 확장, 아니면 그대로 1개
         if entry.type == InsType.PSEUDO:
             if entry.name == "li" and entry.imm is not None and not -2**31 <= entry.imm < 2**32:
-                raise AsmError(self.line_no, f"li 값이 32비트 범위를 벗어남: {entry.imm}")
+                raise AsmError(ln, f"li 값이 32비트 범위를 벗어남: {entry.imm}")
             try:
                 real = PSEUDO[entry.name](entry)
             except ValueError as e:
-                raise AsmError(self.line_no, str(e))
+                raise AsmError(ln, str(e))
         else:
             real = [entry]
-            if entry.symbol is not None:   # beq t0, t1, LOOP / jal ra, FUNC 처럼 실제 명령어에 라벨
-                entry.reloc = "pcrel"
 
-        # 확장된 명령어마다 주소를 따로 매기고 LOCCTR은 4씩
         for e in real:
-            e.faddress = Parser.locctr[Parser.current_mode]
+            _check_imm(e)
+            if e.symbol is not None and e.reloc is None:
+                # 실제 명령어에 라벨을 직접 쓴 경우 (beq t0, t1, LOOP / jal ra, FUNC)
+                e.reloc = "pcrel" if e.type in (InsType.B, InsType.J) else "abs"
+            e.faddress = Parser.locctr['text']
             Parser.shared_ins_table.append(e)
-            Parser.locctr[Parser.current_mode] += 4
+            Parser.locctr['text'] += 4
             if DEBUG: print("instruction:", e)
 
 class DirectiveParser(Parser):
