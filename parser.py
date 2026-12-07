@@ -416,7 +416,8 @@ def parse(file_in_path):
 if __name__ == "__main__":
     import pprint
     _FILE_IN_PATH = 'code.s'
-    _, ins_table = parse(_FILE_IN_PATH)
+    symbol_table, ins_table = parse(_FILE_IN_PATH)
 
     pprint.pprint(ins_table)
+    pprint.pprint(symbol_table)
 
