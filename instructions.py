@@ -1,8 +1,8 @@
 
+from typing import Optional
 from dataclasses import dataclass, field
 from abc import ABC, abstractmethod
-from enum import enum, auto
-from enum import Enum
+from enum import Enum, auto
 
 class InsType(Enum):
     R = auto()
@@ -13,18 +13,38 @@ class InsType(Enum):
     J = auto()
     PSEUDO = auto()
 
+class OperandType(Enum):
+    rd = auto()
+    rs1 = auto()
+    rs2 = auto()
+    imm = auto()
+
 
 @dataclass
-class InsElement:
+class InsEntry:
     name: str
+    line: int
     type: InsType
-    operand: list[str] = field(default_factory=list)
+    symbol: Optional[str] = None
+    rd: Optional[int] = None   # 5bit
+    rs1: Optional[int] = None  # 5bit
+    rs2: Optional[int] = None  # 5bit
+    imm: Optional[int] = None  # 12/20bit
+
+@dataclass
+class SymEntry:
+    symbol: str
+    address: int
+    ins: InsEntry
+    is_directive: bool = False
+
 
 
 class Oper(ABC):
-    def __init__(self, name: str, type: InsType):
+    def __init__(self, name: str, operands: list[OperandType]):
         self.name = name
         self.type = type
+        self.operands = operands
 
     @abstractmethod
     def build_machine_code(self, ):
@@ -32,32 +52,39 @@ class Oper(ABC):
 
 
 class OperR(Oper):
-    def __init__(self, name: str):
-        super.__init__(name, type = InsType.R)
+    type = InsType.R
+    def build_machine_code(self, ):
+        pass
 
 class OperI(Oper):
-    def __init__(self, name: str):
-            super.__init__(name, type = InsType.I)
+    type = InsType.I
+    def build_machine_code(self, ):
+        pass
 
 class OperS(Oper):
-    def __init__(self, name: str):
-            super.__init__(name, type = InsType.S)
+    type = InsType.S
+    def build_machine_code(self, ):
+        pass
 
 class OperB(Oper):
-     def __init__(self, name: str):
-             super.__init__(name, type = InsType.B)
+     type = InsType.B
+     def build_machine_code(self, ):
+        pass
 
 class OperU(Oper):
-     def __init__(self, name: str):
-             super.__init__(name, type = InsType.U)
+     type = InsType.U
+     def build_machine_code(self, ):
+            pass
 
 class OperJ(Oper):
-     def __init__(self, name: str):
-             super.__init__(name, type = InsType.J)
+     type = InsType.J
+     def build_machine_code(self, ):
+            pass
 
 class OperPseudo(Oper):
-    def __init__(self, name: str):
-            super.__init__(name, type = InsType.PSEUDO)
+    type = InsType.PSEUDO
+    def build_machine_code(self, ):
+        pass
 
 
 # 0x008 ~ 00f 0  

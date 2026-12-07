@@ -12,42 +12,86 @@ TODO:
 Sanity Check 어떻게할지 모르겠음 - 정해야됨
 '''
 
-DEBUG = True
+DEBUG = 2
 
+'''
+DEBUG 1: debug msg print
+DEBUG 2: unknown oper 그냥 넘어가기
+''' 
 
 from abc import ABC, abstractmethod
 
 from common import AsmError
+from instructions import InsType, InsEntry
+from instructions import OperandType as OT
+from isa_RV32 import OPTAB, REGS
+
 
 class Parser(ABC):
+    shared_ins_table = []
+    shared_sym_table = []
+    def __init__(self, line_no: int):
+        self.line_no = line_no
+
     @abstractmethod
-    def parse_line(self, op, args):
+    def parse_line(self, name, args):
         pass
 
 class InstructionParser(Parser):
-    def parse_line(self, op, args):
+    def parse_line(self, name, args):
         # TODO: 아직 안만듦
-        if DEBUG: print("instruction:", op, args)
+        op = OPTAB.get(name)
+        if op is None:
+            if DEBUG == 2:
+                print(f"instruction {name} passed")
+                return
+            raise AsmError
+        
+        label = None # TODO: 이거구현안함!!
+        entry = InsEntry(name=name, line=self.line_no, type=op.type, symbol=label)
+
+        if len(args) != len(op.operands):
+            raise AsmError(self.line_no, f"'{name}' needs {len(op.operands)} operands")
+
+        for ot, value in zip(op.operands, args):   # args = 파싱한 숫자들
+            if ot != OT.imm:
+                value = REGS.get(value)
+                if value is None:
+                    if DEBUG == 2:
+                        print(f"wtf?? tsnotsupposedtodothis {ot.name}")
+                        return
+                    raise AsmError
+            setattr(entry, ot.name, value)
+
+        Parser.shared_ins_table.append(entry)
+
+        if DEBUG: print("instruction:", op.name, entry)
 
 class DirectiveParser(Parser):
     def parse_line(self, op, args):
         # TODO: 아직 안만듦
+
         if DEBUG: print("directive:", op, args)
+
+class LabelParser(Parser):
+    def parse_line(self, name, args):
+        return super().parse_line(name, args)
 
 
 '''
 파싱 방식 결정 기록 (2026-11-26, Claude와 논의)
 참고: https://claude.ai/code/project/chan_01K47WkXdKur6wFGCBkiegkY
 [처음 설계] line.split() 후 첫 단어로 파서 선택 ('.'→지시어, OPTAB→InstructionParser)
-[문제점] 구분자가 단어에 붙어 나옴 ("t0,t1,t2", ":add", "1#주석"), 상태 관리 복잡
+[문제점] 구분자가 단어에 붙어 나옴 ("t0,t1,t2", ":add", "1#주iu석"), 상태 관리 복잡
 [최종] # 제거 → ':' 라벨 분리 → 니모닉/나머지 → ',' 인자 분리 → '.'/OPTAB 분기
 
 그냥 split이랑 partition을 합친 함수를 새로 만들어서
 긴 list에다가 각 word랑 word 사이에 기호가 있으면 그 기호는 새 list element에 넣고 해도 됐을듯
 '''
 def parse(file_in_path):
+    
     with open(file_in_path, "r", encoding="utf-8") as file:
-        for line in file:
+        for lineno, line in enumerate(file, 1):
             line = line.split('#', 1)[0] # 주석 제거
             if not line:
                 continue
@@ -67,15 +111,17 @@ def parse(file_in_path):
                 continue
 
             if line.startswith('.'):
-                P = DirectiveParser()
+                P = DirectiveParser(lineno)
             else:
-                P = InstructionParser()
+                P = InstructionParser(lineno)
 
             line = line.split(None, 1)
             op = line[0]
             args = [s.strip() for s in line[1].split(',')] if len(line) > 1 else []
 
             P.parse_line(op, args)
+
+    return Parser.shared_sym_table, Parser.shared_ins_table
 
 '''
 def parse(file_in_path):
@@ -97,6 +143,9 @@ def parse(file_in_path):
 
 
 if __name__ == "__main__":
+    import pprint
     _FILE_IN_PATH = 'code.s'
-    parse(_FILE_IN_PATH)
+    _, ins_table = parse(_FILE_IN_PATH)
+
+    pprint.pprint(ins_table)
 
