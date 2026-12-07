@@ -8,47 +8,67 @@ rd, rs1, rs2, imm, csr = OT.rd, OT.rs1, OT.rs2, OT.imm, OT.csr
 # 메모리 피연산자 off(reg)는 parser가 [off, reg] 두 개로 쪼개서 imm, rs1 자리에 넣음
 _SHAMT = (0, 31)
 
+# opcode
+OP, OP_IMM, LOAD, STORE, BRANCH = 0b0110011, 0b0010011, 0b0000011, 0b0100011, 0b1100011
+LUI, AUIPC, JAL, JALR, SYSTEM, MISC_MEM = 0b0110111, 0b0010111, 0b1101111, 0b1100111, 0b1110011, 0b0001111
+
+def _R(name, f3, f7=0):
+    return OperR(name, [rd, rs1, rs2], opcode=OP, funct3=f3, funct7=f7)
+
+def _I(name, f3, f7=0, imm_range=None):
+    return OperI(name, [rd, rs1, imm], imm_range, opcode=OP_IMM, funct3=f3, funct7=f7)
+
+def _LOAD(name, f3):
+    return OperI(name, [rd, imm, rs1], opcode=LOAD, funct3=f3)
+
+def _STORE(name, f3):
+    return OperS(name, [rs2, imm, rs1], opcode=STORE, funct3=f3)
+
+def _BR(name, f3):
+    return OperB(name, [rs1, rs2, imm], opcode=BRANCH, funct3=f3)
+
+def _CSR(name, f3):
+    return OperI(name, [rd, csr, rs1], opcode=SYSTEM, funct3=f3)
+
+def _CSRI(name, f3):   # imm = 5비트 상수 (인코딩할 때 rs1 자리에 들어감)
+    return OperI(name, [rd, csr, imm], _SHAMT, opcode=SYSTEM, funct3=f3)
+
+def _FIXED(name, word):
+    return OperI(name, [], fixed=word)
+
 _OPTAB_LIST = [
-    # ---------------- RV32I: R형 ----------------
-    OperR("add",  [rd, rs1, rs2]), OperR("sub",  [rd, rs1, rs2]),
-    OperR("sll",  [rd, rs1, rs2]), OperR("slt",  [rd, rs1, rs2]),
-    OperR("sltu", [rd, rs1, rs2]), OperR("xor",  [rd, rs1, rs2]),
-    OperR("srl",  [rd, rs1, rs2]), OperR("sra",  [rd, rs1, rs2]),
-    OperR("or",   [rd, rs1, rs2]), OperR("and",  [rd, rs1, rs2]),
-    # ---------------- RV32M ----------------
-    OperR("mul",   [rd, rs1, rs2]), OperR("mulh",  [rd, rs1, rs2]),
-    OperR("mulhsu",[rd, rs1, rs2]), OperR("mulhu", [rd, rs1, rs2]),
-    OperR("div",   [rd, rs1, rs2]), OperR("divu",  [rd, rs1, rs2]),
-    OperR("rem",   [rd, rs1, rs2]), OperR("remu",  [rd, rs1, rs2]),
-    # ---------------- I형 산술 ----------------
-    OperI("addi",  [rd, rs1, imm]), OperI("slti",  [rd, rs1, imm]),
-    OperI("sltiu", [rd, rs1, imm]), OperI("xori",  [rd, rs1, imm]),
-    OperI("ori",   [rd, rs1, imm]), OperI("andi",  [rd, rs1, imm]),
-    OperI("slli",  [rd, rs1, imm], _SHAMT),
-    OperI("srli",  [rd, rs1, imm], _SHAMT),
-    OperI("srai",  [rd, rs1, imm], _SHAMT),
-    # ---------------- 로드 (lw rd, off(rs1)) ----------------
-    OperI("lb",  [rd, imm, rs1]), OperI("lh",  [rd, imm, rs1]),
-    OperI("lw",  [rd, imm, rs1]), OperI("lbu", [rd, imm, rs1]),
-    OperI("lhu", [rd, imm, rs1]),
-    # ---------------- 스토어 (sw rs2, off(rs1)) ----------------
-    OperS("sb", [rs2, imm, rs1]), OperS("sh", [rs2, imm, rs1]),
-    OperS("sw", [rs2, imm, rs1]),
-    # ---------------- 분기 ----------------
-    OperB("beq",  [rs1, rs2, imm]), OperB("bne",  [rs1, rs2, imm]),
-    OperB("blt",  [rs1, rs2, imm]), OperB("bge",  [rs1, rs2, imm]),
-    OperB("bltu", [rs1, rs2, imm]), OperB("bgeu", [rs1, rs2, imm]),
+    # ---------------- RV32I R형 10개 ----------------
+    _R("add", 0b000), _R("sub", 0b000, 0b0100000),
+    _R("sll", 0b001), _R("slt", 0b010), _R("sltu", 0b011), _R("xor", 0b100),
+    _R("srl", 0b101), _R("sra", 0b101, 0b0100000),
+    _R("or",  0b110), _R("and", 0b111),
+    # ---------------- RV32M 8개 (funct7 = 0000001) ----------------
+    _R("mul",  0b000, 1), _R("mulh",  0b001, 1), _R("mulhsu", 0b010, 1), _R("mulhu", 0b011, 1),
+    _R("div",  0b100, 1), _R("divu",  0b101, 1), _R("rem",    0b110, 1), _R("remu",  0b111, 1),
+    # ---------------- I형 산술 9개 ----------------
+    _I("addi", 0b000), _I("slti", 0b010), _I("sltiu", 0b011),
+    _I("xori", 0b100), _I("ori",  0b110), _I("andi",  0b111),
+    _I("slli", 0b001, imm_range=_SHAMT),
+    _I("srli", 0b101, imm_range=_SHAMT),
+    _I("srai", 0b101, 0b0100000, imm_range=_SHAMT),
+    # ---------------- 로드 5개 (lw rd, off(rs1)) ----------------
+    _LOAD("lb", 0b000), _LOAD("lh", 0b001), _LOAD("lw", 0b010), _LOAD("lbu", 0b100), _LOAD("lhu", 0b101),
+    # ---------------- 스토어 3개 (sw rs2, off(rs1)) ----------------
+    _STORE("sb", 0b000), _STORE("sh", 0b001), _STORE("sw", 0b010),
+    # ---------------- 분기 6개 ----------------
+    _BR("beq", 0b000), _BR("bne", 0b001), _BR("blt", 0b100),
+    _BR("bge", 0b101), _BR("bltu", 0b110), _BR("bgeu", 0b111),
     # ---------------- U형 / 점프 ----------------
-    OperU("lui",   [rd, imm]), OperU("auipc", [rd, imm]),
-    OperJ("jal",   [rd, imm]),
-    OperI("jalr",  [rd, rs1, imm]),         # jalr rd, rs1, off  또는  jalr rd, off(rs1)
-    # ---------------- 시스템 / CSR (Zicsr) ----------------
-    OperI("ecall",  []), OperI("ebreak", []), OperI("mret", []),
-    OperI("csrrw",  [rd, csr, rs1]), OperI("csrrs",  [rd, csr, rs1]),
-    OperI("csrrc",  [rd, csr, rs1]),
-    OperI("csrrwi", [rd, csr, imm], _SHAMT),  # imm = 5비트 zimm (인코딩할 때 rs1 자리에 들어감)
-    OperI("csrrsi", [rd, csr, imm], _SHAMT),
-    OperI("csrrci", [rd, csr, imm], _SHAMT),
+    OperU("lui",   [rd, imm], opcode=LUI),
+    OperU("auipc", [rd, imm], opcode=AUIPC),
+    OperJ("jal",   [rd, imm], opcode=JAL),
+    OperI("jalr",  [rd, rs1, imm], opcode=JALR, funct3=0b000),   # jalr rd, rs1, off 또는 jalr rd, off(rs1)
+    # ---------------- 시스템 (고정 인코딩) ----------------
+    _FIXED("ecall",  0x00000073), _FIXED("ebreak", 0x00100073), _FIXED("fence", 0x0FF0000F),
+    _FIXED("mret",   0x30200073), _FIXED("wfi",    0x10500073),
+    # ---------------- CSR 6개 ----------------
+    _CSR("csrrw", 0b001), _CSR("csrrs", 0b010), _CSR("csrrc", 0b011),
+    _CSRI("csrrwi", 0b101), _CSRI("csrrsi", 0b110), _CSRI("csrrci", 0b111),
 
     # ================ 가상 명령어 (아래 PSEUDO 테이블에서 실제 명령어로 확장) ================
     # 같은 이름인데 피연산자 개수가 다른 경우(jal label / jalr rs)는 "이름/개수"로 등록
@@ -98,6 +118,7 @@ ZERO, RA, T1 = 0, 1, 6
 CSRS = {
     "mstatus": 0x300, "misa": 0x301, "mie": 0x304, "mtvec": 0x305,
     "mscratch": 0x340, "mepc": 0x341, "mcause": 0x342, "mtval": 0x343, "mip": 0x344,
+    "mhartid": 0xF14,
 }
 
 
@@ -172,7 +193,7 @@ PSEUDO = {
     "jr":     lambda s: [make(s, "jalr", rd=ZERO, rs1=s.rs1, imm=0)],
     "jalr/1": lambda s: [make(s, "jalr", rd=RA,   rs1=s.rs1, imm=0)],
     "ret":    lambda s: [make(s, "jalr", rd=ZERO, rs1=RA,    imm=0)],
-    "call":   lambda s: _far_jump(s, RA, RA),
+    "call":   lambda s: [make(s, "jal", rd=RA, **_target(s))],   # 스펙: ±1 MiB 가정, 1명령
     "tail":   lambda s: _far_jump(s, ZERO, T1),
     # CSR
     "csrr":  lambda s: [make(s, "csrrs",  rd=s.rd, csr=s.csr, rs1=ZERO)],

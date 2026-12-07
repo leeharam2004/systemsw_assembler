@@ -12,23 +12,30 @@ TODO:
 Sanity Check 어떻게할지 모르겠음 - 정해야됨
 '''
 
-DEBUG = 3 # debug 2 일단 안쓸거임
+DEBUG = 0  # 1이면 파싱 과정 출력 (에러는 DEBUG와 상관없이 모아서 ParseResult.errors로)
 
-'''
-DEBUG 1: debug msg print
-DEBUG 2: unknown oper 그냥 넘어가기
-''' 
 
 from abc import ABC, abstractmethod
 
 from common import AsmError
-from instructions import InsType, InsEntry, SymEntry
+from instructions import InsType, InsEntry, SymEntry, ParseResult
 from instructions import OperandType as OT
 import re
 import ast
 from isa_RV32 import OPTAB, REGS, CSRS, PSEUDO
 
 _MEM_RE = re.compile(r'([^()]*)\(\s*([A-Za-z0-9_]+)\s*\)')
+# 라벨/심볼 이름: 영문자·숫자·_·. , 숫자로 시작 불가
+_SYM_RE = re.compile(r'[A-Za-z_.][A-Za-z0-9_.]*')
+
+# 어셈블러가 미리 정의하는 상수 (나머지 _data_start/_bss_start/_bss_end는 pass 2 레이아웃에서 정의)
+TEXT_START = 0x00010000
+STACK_TOP = 0x00040000
+PREDEFINED_CONST = {"TEXT_START": TEXT_START, "_stack_top": STACK_TOP}
+PREDEFINED_LAYOUT = ("_data_start", "_bss_start", "_bss_end")
+
+def is_symbol(tok):
+    return _SYM_RE.fullmatch(tok) is not None
 
 DATA_DIRECTIVES = ('byte', 'half', 'word', 'ascii', 'asciz', 'space', 'align')
 
@@ -55,6 +62,11 @@ def _to_int(tok, line_no):
     """숫자 / 'A' 문자 / 정의된 .equ 심볼 / 그걸로 만든 상수식(1 << IRQ_KEY 등) -> int
     라벨처럼 지금 값을 모르는 이름이 들어 있으면 None"""
     tok = tok.strip()
+    if is_symbol(tok):
+        sym = Parser.shared_sym_table.get(tok)
+        if sym is not None and sym.defined and sym.is_directive:   # .equ / 미리 정의된 상수
+            return sym.faddress
+        return None
     try:
         tree = ast.parse(tok, mode='eval')
     except SyntaxError:
@@ -138,28 +150,27 @@ def _split_mem_operands(args, op):
             out.append(tok)
     return out
 
-def _check_imm(e):
-    """숫자로 정해진 imm이 그 명령어 형식의 범위 안인지 (라벨은 pass 2에서 검사)"""
-    if e.imm is None:
-        return
-    lo, hi = OPTAB[e.name].imm_range or (None, None)
-    if lo is not None and not lo <= e.imm <= hi:
-        raise AsmError(e.line, f"'{e.name}' imm 범위 초과: {e.imm} ({lo}~{hi})")
-    if e.type in (InsType.B, InsType.J) and e.imm % 2:
-        raise AsmError(e.line, f"'{e.name}' 오프셋은 짝수여야 합니다: {e.imm}")
-
 
 class Parser(ABC):
     shared_ins_table = []
     shared_sym_table = {}
-    shared_data_table = []
-    shared_bss_table = []
     current_mode = "text" # 시간없음, str로 possible values [text, data, bss]
     locctr = {"text": 0, "data": 0, "bss": 0}
     section_bytes = {"text": bytearray(), "data": bytearray()}  # 데이터 지시어가 만든 실제 바이트 (bss는 크기만)
     word_fixups = []  # .word 라벨: (section, faddress, symbol, line_no) -> pass 2에서 채우기
     def __init__(self, line_no: int):
         self.line_no = line_no
+
+    @classmethod
+    def reset(cls):
+        """parse()를 다시 불러도 이전 결과가 안 남게 공유 테이블 초기화"""
+        cls.shared_ins_table = []
+        cls.shared_sym_table = {name: SymEntry(defined=True, faddress=v, is_directive=True)
+                                for name, v in PREDEFINED_CONST.items()}
+        cls.current_mode = "text"
+        cls.locctr = {"text": 0, "data": 0, "bss": 0}
+        cls.section_bytes = {"text": bytearray(), "data": bytearray()}
+        cls.word_fixups = []
 
     @abstractmethod
     def parse_line(self, name, args):
@@ -189,7 +200,7 @@ class InstructionParser(Parser):
             if ot == OT.imm:
                 value = _to_int(tok, ln)
                 if value is None:
-                    if not tok.isidentifier():
+                    if not is_symbol(tok):
                         raise AsmError(ln, f"잘못된 값: {tok}")
                     entry.symbol = tok          # 라벨 -> pass 2에서 해결
             elif ot == OT.csr:
@@ -216,7 +227,8 @@ class InstructionParser(Parser):
             real = [entry]
 
         for e in real:
-            _check_imm(e)
+            if e.imm is not None:
+                OPTAB[e.name].check_imm(e.imm, ln)   # 숫자로 정해진 것만. 라벨은 pass 2에서 검사
             if e.symbol is not None and e.reloc is None:
                 # 실제 명령어에 라벨을 직접 쓴 경우 (beq t0, t1, LOOP / jal ra, FUNC)
                 e.reloc = "pcrel" if e.type in (InsType.B, InsType.J) else "abs"
@@ -238,9 +250,11 @@ class DirectiveParser(Parser):
 
         elif op in ['equ', 'global', 'globl']:
             if op == 'equ':
-                Parser.shared_sym_table[args[0]] = SymEntry(defined=True, faddress=int(args[1], 0), is_directive=True) # TODO: try-catch!! args size 확인/검증!! 기존엔트리 덮어쓸수있음
+                self.parse_equ(args)
             else:
                 for arg in args:
+                    if not is_symbol(arg):
+                        raise AsmError(self.line_no, f"잘못된 심볼 이름: {arg}")
                     if arg in Parser.shared_sym_table:
                         Parser.shared_sym_table[arg].is_global=True
                     else:
@@ -255,6 +269,25 @@ class DirectiveParser(Parser):
         
 
         if DEBUG: print("directive:", op, args)
+
+    def parse_equ(self, args):
+        """.equ NAME, value  (value는 숫자/문자/앞에서 정의된 .equ로 만든 상수식)"""
+        ln = self.line_no
+        if len(args) != 2:
+            raise AsmError(ln, ".equ는 인자 2개 (.equ NAME, value)")
+        name, tok = args
+        if not is_symbol(name):
+            raise AsmError(ln, f"잘못된 심볼 이름: {name}")
+        value = _to_int(tok, ln)
+        if value is None:
+            raise AsmError(ln, f".equ 값을 계산할 수 없습니다 (앞에서 정의된 상수만 가능): {tok}")
+        sym = Parser.shared_sym_table.get(name)
+        if sym is None:
+            Parser.shared_sym_table[name] = SymEntry(defined=True, faddress=value, is_directive=True)
+        elif sym.defined:
+            raise AsmError(ln, f"이미 정의된 심볼: {name}")
+        else:   # .global이 먼저 만든 빈 엔트리
+            sym.define(faddress=value, is_directive=True)
 
     # ---------- .byte .half .word .ascii .asciz .space .align ----------
     def _emit(self, data: bytes):
@@ -283,7 +316,7 @@ class DirectiveParser(Parser):
             for tok in args:
                 v = _to_int(tok, ln)
                 if v is None:
-                    if op == 'word' and tok.isidentifier():
+                    if op == 'word' and is_symbol(tok):
                         # 라벨 주소 -> pass 2에서 해결. 자리만 0으로 잡아 둠
                         Parser.word_fixups.append((sec, Parser.locctr[sec], tok, ln))
                         v = 0
@@ -319,9 +352,13 @@ class DirectiveParser(Parser):
 
 class LabelParser(Parser):
     def parse_line(self, name, args):
+        if not is_symbol(name):
+            raise AsmError(self.line_no, f"잘못된 라벨 이름: {name}")
+        if name in PREDEFINED_LAYOUT:
+            raise AsmError(self.line_no, f"미리 정의된 심볼은 라벨로 쓸 수 없습니다: {name}")
         if name in Parser.shared_sym_table:
             if Parser.shared_sym_table[name].defined:
-                raise AsmError(self.line_no, "label 중복")
+                raise AsmError(self.line_no, f"중복 라벨: {name}")
             else:
                 Parser.shared_sym_table[name].define(section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
     
@@ -343,56 +380,72 @@ class LabelParser(Parser):
 그냥 split이랑 partition을 합친 함수를 새로 만들어서
 긴 list에다가 각 word랑 word 사이에 기호가 있으면 그 기호는 새 list element에 넣고 해도 됐을듯
 '''
-def parse(file_in_path):
-    
+def _strip_comment(line):
+    """'#'부터 줄 끝까지 제거. 단 "..." / '...' 안의 '#'는 그대로 ('#' 문자 상수, 문자열)"""
+    quote = None
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == '\\':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in '"\'':
+            quote = c
+        elif c == '#':
+            return line[:i]
+        i += 1
+    return line
+
+def _split_label(line):
+    """'라벨: 나머지' -> (라벨, 나머지). ':' 앞이 라벨 모양이 아니면(문자열 속 ':' 등) 라벨 없음"""
+    head, sep, rest = line.partition(':')
+    if sep and is_symbol(head.strip()):
+        return head.strip(), rest
+    return None, line
+
+def parse(file_in_path) -> ParseResult:
+    Parser.reset()
+    errors = []
+
     with open(file_in_path, "r", encoding="utf-8") as file:
         for lineno, line in enumerate(file, 1):
-            line = line.split('#', 1)[0] # 주석 제거
-            if not line:
-                continue
-
-            label = None
-            if ':' in line:
-                label, _, line = line.partition(':')
-                label = label.strip()
+            line = _strip_comment(line)
+            label, line = _split_label(line)
             line = line.strip()
 
-            if label:
-                try:
-                    LabelParser(lineno).parse_line(label, None)
-                except AsmError as e:
-                    if DEBUG == 3:
-                        print(e); continue
-                    raise
-
-            if not line:
-                continue
-
-            if line.startswith('.'):
-                P = DirectiveParser(lineno)
-            else:
-                P = InstructionParser(lineno)
-
-            line = line.split(None, 1)
-            op = line[0]
-            args = _split_args(line[1]) if len(line) > 1 else []
-
             try:
-                P.parse_line(op, args) # unsanitized!!!!
-            except AsmError as e:
-                if DEBUG == 3:
-                    print(e); continue
-                raise
+                if label:
+                    LabelParser(lineno).parse_line(label, None)
+                if not line:
+                    continue
 
-    '''
-    TODO:
-    # parse()의 for 루프 끝난 뒤
+                if line.startswith('.'):
+                    P = DirectiveParser(lineno)
+                else:
+                    P = InstructionParser(lineno)
+
+                parts = line.split(None, 1)
+                op = parts[0]
+                args = _split_args(parts[1]) if len(parts) > 1 else []
+                P.parse_line(op, args)
+            except AsmError as e:
+                errors.append(e)   # 계속 읽어서 에러를 한 번에 다 보여줌
+
+    # .global만 하고 정의 안 된 심볼
     for name, sym in Parser.shared_sym_table.items():
         if not sym.defined:
-            raise AsmError(None, f"'{name}' is declared .global but never defined")
-    '''
+            errors.append(AsmError(None, f"'{name}'이(가) .global로 선언됐지만 정의되지 않았습니다"))
 
-    return Parser.shared_sym_table, Parser.shared_ins_table
+    return ParseResult(
+        symbols=Parser.shared_sym_table,
+        instructions=Parser.shared_ins_table,
+        section_bytes=Parser.section_bytes,
+        word_fixups=Parser.word_fixups,
+        sizes=dict(Parser.locctr),
+        errors=errors,
+    )
 
 '''
 def parse(file_in_path):
@@ -416,8 +469,10 @@ def parse(file_in_path):
 if __name__ == "__main__":
     import pprint
     _FILE_IN_PATH = 'code.s'
-    symbol_table, ins_table = parse(_FILE_IN_PATH)
+    result = parse(_FILE_IN_PATH)
 
-    pprint.pprint(ins_table)
-    pprint.pprint(symbol_table)
+    pprint.pprint(result.instructions)
+    pprint.pprint(result.symbols)
+    for e in result.errors:
+        print(e)
 
