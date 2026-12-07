@@ -7,7 +7,8 @@
 .text
 .global _start
 
-_start:	li s0, LEDR_BASE # LED 포트 주소
+_start:
+	li s0, LEDR_BASE # LED 포트 주소
 	li s1, SW_BASE # SW 포트 주소
 	li s2, KEY_BASE # KEY 포트 주소
 	li s3, 0x00F # 초기 패턴

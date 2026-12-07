@@ -25,7 +25,7 @@ class InsEntry:
     name: str
     line: int
     type: InsType
-    symbol: Optional[str] = None
+    label: Optional[str] = None
     rd: Optional[int] = None   # 5bit
     rs1: Optional[int] = None  # 5bit
     rs2: Optional[int] = None  # 5bit
@@ -33,17 +33,16 @@ class InsEntry:
 
 @dataclass
 class SymEntry:
-    symbol: str
-    address: int
-    ins: InsEntry
-    is_directive: bool = False
+    address: Optional[int] = None
+    ins: Optional[InsEntry] = None
+    is_directive: bool = False # False면 label
+    is_global: bool = False
 
 
 
 class Oper(ABC):
     def __init__(self, name: str, operands: list[OperandType]):
         self.name = name
-        self.type = type
         self.operands = operands
 
     @abstractmethod

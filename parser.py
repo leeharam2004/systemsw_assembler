@@ -22,14 +22,18 @@ DEBUG 2: unknown oper 그냥 넘어가기
 from abc import ABC, abstractmethod
 
 from common import AsmError
-from instructions import InsType, InsEntry
+from instructions import InsType, InsEntry, SymEntry
 from instructions import OperandType as OT
 from isa_RV32 import OPTAB, REGS
 
 
 class Parser(ABC):
     shared_ins_table = []
-    shared_sym_table = []
+    shared_sym_table = {}
+    shared_data_table = []
+    shared_bss_table = []
+    current_label = None
+    current_mode = "text" # 시간없음, str로 possible values [text, data, bss]
     def __init__(self, line_no: int):
         self.line_no = line_no
 
@@ -39,16 +43,27 @@ class Parser(ABC):
 
 class InstructionParser(Parser):
     def parse_line(self, name, args):
-        # TODO: 아직 안만듦
+        if Parser.current_mode != 'text':
+            if DEBUG == 2:
+                print("--Instruction-- Not in text mode")
+
         op = OPTAB.get(name)
         if op is None:
             if DEBUG == 2:
-                print(f"instruction {name} passed")
+                print(f"--instruction-- {name} passed")
                 return
             raise AsmError
-        
-        label = None # TODO: 이거구현안함!!
-        entry = InsEntry(name=name, line=self.line_no, type=op.type, symbol=label)
+
+        if Parser.current_label is not None:
+            label = Parser.current_label
+            Parser.current_label = None
+        else: label = None
+
+        entry = InsEntry(name=name, line=self.line_no, type=op.type, label=label)
+
+        if label is not None:
+            SymEntry.ins = entry
+
 
         if len(args) != len(op.operands):
             raise AsmError(self.line_no, f"'{name}' needs {len(op.operands)} operands")
@@ -58,7 +73,7 @@ class InstructionParser(Parser):
                 value = REGS.get(value)
                 if value is None:
                     if DEBUG == 2:
-                        print(f"wtf?? tsnotsupposedtodothis {ot.name}")
+                        print(f"--instruction--wtf?? tsnotsupposedtodothis {ot.name}")
                         return
                     raise AsmError
             setattr(entry, ot.name, value)
@@ -70,12 +85,35 @@ class InstructionParser(Parser):
 class DirectiveParser(Parser):
     def parse_line(self, op, args):
         # TODO: 아직 안만듦
+        if op[0] == ".":
+            op = op[1:]
+        else:
+            if DEBUG == 2:
+                print("--directive-- something is wrong")
+                return
+            raise AsmError
+
+        if op in ['text', 'data', 'bss']:
+            Parser.current_mode = op
+            return
+
+        if op in ['equ', 'global', 'globl']:
+            if op == 'equ':
+                Parser.shared_sym_table[args[0]] = int(args[1]) # try-catch!! args size 확인/검증!!
+            else:
+                if args[0] in Parser.shared_sym_table:
+
+
+        
 
         if DEBUG: print("directive:", op, args)
 
 class LabelParser(Parser):
     def parse_line(self, name, args):
-        return super().parse_line(name, args)
+        Parser.shared_sym_table[name] = SymEntry()
+        Parser.current_label = name
+
+        
 
 
 '''
@@ -103,6 +141,8 @@ def parse(file_in_path):
             line = line.strip()
 
             if label:
+                LabelParser(line).parse_line(label, None)
+
                 if DEBUG: print("label:", label)
                 #TODO:여기다가 label 주소 저장하는거 써야될듯?
                 #어케할지 모르겠다
@@ -120,6 +160,7 @@ def parse(file_in_path):
             args = [s.strip() for s in line[1].split(',')] if len(line) > 1 else []
 
             P.parse_line(op, args)
+
 
     return Parser.shared_sym_table, Parser.shared_ins_table
 
