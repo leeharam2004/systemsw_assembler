@@ -62,7 +62,7 @@ class InstructionParser(Parser):
         entry = InsEntry(name=name, line=self.line_no, type=op.type, label=label)
 
         if label is not None:
-            SymEntry.ins = entry
+            Parser.shared_sym_table[label].ins = entry
 
 
         if len(args) != len(op.operands):
@@ -99,9 +99,12 @@ class DirectiveParser(Parser):
 
         if op in ['equ', 'global', 'globl']:
             if op == 'equ':
-                Parser.shared_sym_table[args[0]] = int(args[1]) # try-catch!! args size 확인/검증!!
+                Parser.shared_sym_table[args[0]] = int(args[1], 0) # try-catch!! args size 확인/검증!!
             else:
                 if args[0] in Parser.shared_sym_table:
+                    Parser.shared_sym_table[args[0]].is_global=True
+                else:
+                    Parser.shared_sym_table[args[0]] = SymEntry(is_global=True)
 
 
         
@@ -110,7 +113,9 @@ class DirectiveParser(Parser):
 
 class LabelParser(Parser):
     def parse_line(self, name, args):
-        Parser.shared_sym_table[name] = SymEntry()
+        if name not in Parser.shared_sym_table:
+            Parser.shared_sym_table[name] = SymEntry()
+        
         Parser.current_label = name
 
         
@@ -141,7 +146,7 @@ def parse(file_in_path):
             line = line.strip()
 
             if label:
-                LabelParser(line).parse_line(label, None)
+                LabelParser(lineno).parse_line(label, None)
 
                 if DEBUG: print("label:", label)
                 #TODO:여기다가 label 주소 저장하는거 써야될듯?
