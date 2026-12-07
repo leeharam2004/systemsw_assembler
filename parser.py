@@ -26,11 +26,6 @@ from instructions import InsType, InsEntry, SymEntry
 from instructions import OperandType as OT
 from isa_RV32 import OPTAB, REGS
 
-def _parser_error(line = None, msg = "Error"):
-    if DEBUG == 2:
-        print(f"{line}: {msg}")
-    else:
-        raise AsmError(line, msg)
 
 class Parser(ABC):
     shared_ins_table = []
@@ -95,7 +90,7 @@ class DirectiveParser(Parser):
 
         elif op in ['equ', 'global', 'globl']:
             if op == 'equ':
-                Parser.shared_sym_table[args[0]] = SymEntry(defined=True, faddress=int(args[1], 0), is_directive=True) # try-catch!! args size 확인/검증!!
+                Parser.shared_sym_table[args[0]] = SymEntry(defined=True, faddress=int(args[1], 0), is_directive=True) # TODO: try-catch!! args size 확인/검증!! 기존엔트리 덮어쓸수있음
             else:
                 for arg in args:
                     if arg in Parser.shared_sym_table:
@@ -160,10 +155,6 @@ def parse(file_in_path):
                         print(e); continue
                     raise
 
-                
-                #TODO:여기다가 label 주소 저장하는거 써야될듯?
-                #어케할지 모르겠다
-
             if not line:
                 continue
 
@@ -183,6 +174,13 @@ def parse(file_in_path):
                     print(e); continue
                 raise
 
+    '''
+    TODO:
+    # parse()의 for 루프 끝난 뒤
+    for name, sym in Parser.shared_sym_table.items():
+        if not sym.defined:
+            raise AsmError(None, f"'{name}' is declared .global but never defined")
+    '''
 
     return Parser.shared_sym_table, Parser.shared_ins_table
 
