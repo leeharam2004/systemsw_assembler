@@ -12,7 +12,7 @@ TODO:
 Sanity Check 어떻게할지 모르겠음 - 정해야됨
 '''
 
-DEBUG = 2
+DEBUG = 3 # debug 2 일단 안쓸거임
 
 '''
 DEBUG 1: debug msg print
@@ -111,7 +111,7 @@ class DirectiveParser(Parser):
                     if arg in Parser.shared_sym_table:
                         Parser.shared_sym_table[arg].is_global=True
                     else:
-                        Parser.shared_sym_tablg] = SymEntry(defined = False, is_directive=True, is_global=True)
+                        Parser.shared_sym_table = SymEntry(defined = False, is_directive=True, is_global=True)
 
 
         
@@ -156,7 +156,12 @@ def parse(file_in_path):
             line = line.strip()
 
             if label:
-                LabelParser(lineno).parse_line(label, None)
+                try:
+                    LabelParser(lineno).parse_line(label, None)
+                except AsmError as e:
+                    if DEBUG == 3:
+                        print(e); continue
+                    raise
 
                 if DEBUG: print("label:", label)
                 #TODO:여기다가 label 주소 저장하는거 써야될듯?
@@ -174,7 +179,12 @@ def parse(file_in_path):
             op = line[0]
             args = [s.strip() for s in line[1].split(',')] if len(line) > 1 else []
 
-            P.parse_line(op, args) # unsanitized!!!!
+            try:
+                P.parse_line(op, args) # unsanitized!!!!
+            except AsmError as e:
+                if DEBUG == 3:
+                    print(e); continue
+                raise
 
 
     return Parser.shared_sym_table, Parser.shared_ins_table
