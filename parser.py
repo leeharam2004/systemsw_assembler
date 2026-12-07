@@ -26,6 +26,64 @@ from instructions import InsType, InsEntry, SymEntry
 from instructions import OperandType as OT
 from isa_RV32 import OPTAB, REGS
 
+DATA_DIRECTIVES = ('byte', 'half', 'word', 'ascii', 'asciz', 'space', 'align')
+
+
+# ---------------- 데이터 지시어용 헬퍼 ----------------
+_ESCAPES = {'n': '\n', 't': '\t', '0': '\0', '\\': '\\', '"': '"', "'": "'", 'r': '\r', 'b': '\b'}
+
+def _unescape(body, line_no):
+    """따옴표 안쪽 문자열의 \\n 같은 이스케이프를 실제 문자로"""
+    out, i = [], 0
+    while i < len(body):
+        c = body[i]
+        if c == '\\':
+            if i + 1 >= len(body) or body[i + 1] not in _ESCAPES:
+                raise AsmError(line_no, f"지원하지 않는 이스케이프: {body[i:i+2]}")
+            out.append(_ESCAPES[body[i + 1]])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+def _to_int(tok, line_no):
+    """숫자 / 'A' 문자 / 이미 정의된 .equ 심볼 -> int, 라벨 등 지금 모르는 이름이면 None"""
+    if len(tok) >= 3 and tok[0] == tok[-1] == "'":
+        ch = _unescape(tok[1:-1], line_no)
+        if len(ch) != 1:
+            raise AsmError(line_no, f"문자 리터럴은 한 글자만: {tok}")
+        return ord(ch)
+    try:
+        return int(tok, 0)
+    except ValueError:
+        pass
+    sym = Parser.shared_sym_table.get(tok)
+    if sym is not None and sym.defined and sym.is_directive:   # .equ
+        return sym.faddress
+    return None
+
+def _split_args(rest):
+    """',' 로 나누되 "..." / '...' 안의 ',' 는 무시"""
+    args, cur, quote, i = [], [], None, 0
+    while i < len(rest):
+        c = rest[i]
+        if quote:
+            cur.append(c)
+            if c == '\\' and i + 1 < len(rest):
+                cur.append(rest[i + 1]); i += 1
+            elif c == quote:
+                quote = None
+        elif c in '"\'':
+            quote = c; cur.append(c)
+        elif c == ',':
+            args.append(''.join(cur).strip()); cur = []
+        else:
+            cur.append(c)
+        i += 1
+    args.append(''.join(cur).strip())
+    return args
+
 
 class Parser(ABC):
     shared_ins_table = []
@@ -34,6 +92,8 @@ class Parser(ABC):
     shared_bss_table = []
     current_mode = "text" # 시간없음, str로 possible values [text, data, bss]
     locctr = {"text": 0, "data": 0, "bss": 0}
+    section_bytes = {"text": bytearray(), "data": bytearray()}  # 데이터 지시어가 만든 실제 바이트 (bss는 크기만)
+    word_fixups = []  # .word 라벨: (section, faddress, symbol, line_no) -> pass 2에서 채우기
     def __init__(self, line_no: int):
         self.line_no = line_no
 
@@ -98,14 +158,76 @@ class DirectiveParser(Parser):
                     else:
                         Parser.shared_sym_table[arg] = SymEntry(defined=False, is_global=True)
 
-        # TODO: 나머지 지시어도 받아야됨
-        
+        elif op in DATA_DIRECTIVES:
+            self.parse_data(op, args)
+
         else:
             raise AsmError(self.line_no, f"잘못된 Directive: {op}")
 
         
 
         if DEBUG: print("directive:", op, args)
+
+    # ---------- .byte .half .word .ascii .asciz .space .align ----------
+    def _emit(self, data: bytes):
+        """현재 섹션 LOCCTR 위치에 바이트를 쓰고 LOCCTR 증가 (bss는 크기만)"""
+        sec = Parser.current_mode
+        if sec != 'bss':
+            buf = Parser.section_bytes[sec]
+            gap = Parser.locctr[sec] - len(buf)   # text 섹션은 명령어 자리가 비어 있음 -> 0으로 메워 둠
+            buf.extend(b'\0' * gap)               # (pass 2에서 명령어 바이트로 덮어씀)
+            buf.extend(data)
+        Parser.locctr[sec] += len(data)
+
+    def parse_data(self, op, args):
+        ln, sec = self.line_no, Parser.current_mode
+        if not args or args == ['']:
+            raise AsmError(ln, f".{op}에 인자가 없습니다")
+        if sec == 'bss' and op not in ('space', 'align'):
+            raise AsmError(ln, f".bss에서는 .space/.align만 쓸 수 있습니다 (.{op})")
+
+        if op in ('byte', 'half', 'word'):
+            size, lo, hi = {'byte': (1, -128, 255),
+                            'half': (2, -32768, 65535),
+                            'word': (4, -2**31, 2**32 - 1)}[op]
+            if op == 'half' and Parser.locctr[sec] % 2:
+                raise AsmError(ln, ".half가 2바이트 정렬이 아닙니다 (.align 1 필요)")
+            for tok in args:
+                v = _to_int(tok, ln)
+                if v is None:
+                    if op == 'word' and tok.isidentifier():
+                        # 라벨 주소 -> pass 2에서 해결. 자리만 0으로 잡아 둠
+                        Parser.word_fixups.append((sec, Parser.locctr[sec], tok, ln))
+                        v = 0
+                    else:
+                        raise AsmError(ln, f".{op} 값을 해석할 수 없습니다: {tok}")
+                if not lo <= v <= hi:
+                    raise AsmError(ln, f".{op} 범위 초과: {tok}")
+                self._emit((v & ((1 << size * 8) - 1)).to_bytes(size, 'little'))
+
+        elif op in ('ascii', 'asciz'):
+            for tok in args:
+                if len(tok) < 2 or tok[0] != '"' or tok[-1] != '"':
+                    raise AsmError(ln, f".{op}는 \"문자열\"이 필요합니다: {tok}")
+                data = _unescape(tok[1:-1], ln).encode('utf-8')
+                self._emit(data + (b'\0' if op == 'asciz' else b''))
+
+        elif op == 'space':
+            if len(args) != 1:
+                raise AsmError(ln, ".space는 인자 1개 (크기)")
+            n = _to_int(args[0], ln)
+            if n is None or n < 0:
+                raise AsmError(ln, f".space 크기가 잘못됨: {args[0]}")
+            self._emit(b'\0' * n)
+
+        elif op == 'align':
+            if len(args) != 1:
+                raise AsmError(ln, ".align은 인자 1개 (k -> 2^k 정렬)")
+            k = _to_int(args[0], ln)
+            if k is None or not 0 <= k <= 12:
+                raise AsmError(ln, f".align 값이 잘못됨: {args[0]}")
+            pad = (-Parser.locctr[sec]) % (1 << k)
+            self._emit(b'\0' * pad)
 
 class LabelParser(Parser):
     def parse_line(self, name, args):
@@ -165,7 +287,7 @@ def parse(file_in_path):
 
             line = line.split(None, 1)
             op = line[0]
-            args = [s.strip() for s in line[1].split(',')] if len(line) > 1 else []
+            args = _split_args(line[1]) if len(line) > 1 else []
 
             try:
                 P.parse_line(op, args) # unsanitized!!!!
