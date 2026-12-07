@@ -31,6 +31,14 @@ class InsEntry:
     rs1: Optional[int] = None  # 5bit
     rs2: Optional[int] = None  # 5bit
     imm: Optional[int] = None  # 12/20bit
+    # imm 자리에 아직 주소를 모르는 라벨이 오면 여기 기록 -> pass 2에서 imm 계산
+    symbol: Optional[str] = None
+    # pass 2가 symbol로 imm을 어떻게 만들지:
+    #   "pcrel"    : 분기/jal  -> 라벨주소 - 이 명령어 주소
+    #   "pcrel_hi" : auipc     -> (라벨주소 - 이 명령어 주소)의 상위 20비트
+    #   "pcrel_lo" : auipc 바로 다음 addi/jalr -> (라벨주소 - 앞 auipc 주소)의 하위 12비트
+    #   "hi" / "lo": lui/addi  -> 심볼 값의 상위 20 / 하위 12비트
+    reloc: Optional[str] = None
 
 @dataclass
 class SymEntry:
@@ -96,6 +104,7 @@ class OperJ(Oper):
             pass
 
 class OperPseudo(Oper):
+    # 가상 명령어: 피연산자 모양만 선언. 실제 명령어로 바꾸는 건 isa_RV32.PSEUDO 테이블
     type = InsType.PSEUDO
     def build_machine_code(self, ):
         pass

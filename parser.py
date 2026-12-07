@@ -24,7 +24,7 @@ from abc import ABC, abstractmethod
 from common import AsmError
 from instructions import InsType, InsEntry, SymEntry
 from instructions import OperandType as OT
-from isa_RV32 import OPTAB, REGS
+from isa_RV32 import OPTAB, REGS, PSEUDO
 
 DATA_DIRECTIVES = ('byte', 'half', 'word', 'ascii', 'asciz', 'space', 'align')
 
@@ -110,32 +110,51 @@ class InstructionParser(Parser):
                 return
             raise AsmError(self.line_no, "명령어는 텍스트 모드에서만 사용 가능합니다.")
 
-        op = OPTAB.get(name)
+        # jal label / jalr rs 처럼 같은 이름인데 피연산자 개수가 다른 가상 명령어는 "이름/개수"로 먼저 찾음
+        op = OPTAB.get(f"{name}/{len(args)}") or OPTAB.get(name)
         if op is None:
             raise AsmError(self.line_no, f"--instruction-- {name} missing")
 
 
-        entry = InsEntry(name=name, line=self.line_no, type=op.type, section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
+        entry = InsEntry(name=op.name, line=self.line_no, type=op.type, section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
 
 
         if len(args) != len(op.operands):
             raise AsmError(self.line_no, f"'{name}' needs {len(op.operands)} operands")
 
         for ot, value in zip(op.operands, args):   # args = 파싱한 숫자들
-            if ot != OT.imm:
+            if ot == OT.imm:
+                tok = value
+                value = _to_int(tok, self.line_no)   # 숫자 / 'A' / .equ
+                if value is None:
+                    if not tok.isidentifier():
+                        raise AsmError(self.line_no, f"잘못된 값: {tok}")
+                    entry.symbol = tok                # 라벨 -> 주소는 pass 2에서
+            else:
                 value = REGS.get(value)
                 if value is None:
                     raise AsmError(self.line_no, f"--instruction debug--wtf?? tsnotsupposedtodothis {ot.name}")
             setattr(entry, ot.name, value)
 
-        Parser.shared_ins_table.append(entry)
+        # 가상 명령어면 실제 명령어 1~2개로 확장, 실제 명령어면 그대로 1개
         if entry.type == InsType.PSEUDO:
-            #TODO: size 결정 어떻게??
-            Parser.locctr[Parser.current_mode] += 8 # TODO:Remove ASAP
+            if entry.name == "li" and entry.imm is not None and not -2**31 <= entry.imm < 2**32:
+                raise AsmError(self.line_no, f"li 값이 32비트 범위를 벗어남: {entry.imm}")
+            try:
+                real = PSEUDO[entry.name](entry)
+            except ValueError as e:
+                raise AsmError(self.line_no, str(e))
         else:
-            Parser.locctr[Parser.current_mode] += 4
+            real = [entry]
+            if entry.symbol is not None:   # beq t0, t1, LOOP / jal ra, FUNC 처럼 실제 명령어에 라벨
+                entry.reloc = "pcrel"
 
-        if DEBUG: print("instruction:", op.name, entry)
+        # 확장된 명령어마다 주소를 따로 매기고 LOCCTR은 4씩
+        for e in real:
+            e.faddress = Parser.locctr[Parser.current_mode]
+            Parser.shared_ins_table.append(e)
+            Parser.locctr[Parser.current_mode] += 4
+            if DEBUG: print("instruction:", e)
 
 class DirectiveParser(Parser):
     def parse_line(self, op, args):
