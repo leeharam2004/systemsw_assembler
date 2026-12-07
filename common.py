@@ -1,5 +1,5 @@
 class AsmError(Exception):
-    def __init__(self, line_no, msg):
+    def __init__(self, line_no = None, msg = "Error"):
         super().__init__(f"line {line_no}: {msg}")
 
 '''

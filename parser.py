@@ -52,7 +52,7 @@ class InstructionParser(Parser):
             if DEBUG == 2:
                 print(f"--instruction-- {name} passed")
                 return
-            raise AsmError
+            raise AsmError(self.line_no)
 
         if Parser.current_label is not None:
             label = Parser.current_label
@@ -75,7 +75,7 @@ class InstructionParser(Parser):
                     if DEBUG == 2:
                         print(f"--instruction--wtf?? tsnotsupposedtodothis {ot.name}")
                         return
-                    raise AsmError
+                    raise AsmError(self.line_no)
             setattr(entry, ot.name, value)
 
         Parser.shared_ins_table.append(entry)
@@ -91,7 +91,7 @@ class DirectiveParser(Parser):
             if DEBUG == 2:
                 print("--directive-- something is wrong")
                 return
-            raise AsmError
+            raise AsmError(self.line_no)
 
         if op in ['text', 'data', 'bss']:
             Parser.current_mode = op
@@ -99,12 +99,13 @@ class DirectiveParser(Parser):
 
         if op in ['equ', 'global', 'globl']:
             if op == 'equ':
-                Parser.shared_sym_table[args[0]] = int(args[1], 0) # try-catch!! args size 확인/검증!!
+                Parser.shared_sym_table[args[0]] = SymEntry(defined=True, address=int(args[1], 0), is_directive=True) # try-catch!! args size 확인/검증!!
             else:
-                if args[0] in Parser.shared_sym_table:
-                    Parser.shared_sym_table[args[0]].is_global=True
-                else:
-                    Parser.shared_sym_table[args[0]] = SymEntry(is_global=True)
+                for arg in args:
+                    if arg in Parser.shared_sym_table:
+                        Parser.shared_sym_table[arg].is_global=True
+                    else:
+                        Parser.shared_sym_table[arg] = SymEntry(defined = False, is_directive=True, is_global=True)
 
 
         

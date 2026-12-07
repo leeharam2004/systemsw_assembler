@@ -33,12 +33,16 @@ class InsEntry:
 
 @dataclass
 class SymEntry:
+    defined: bool
     address: Optional[int] = None
     ins: Optional[InsEntry] = None
     is_directive: bool = False # False면 label
     is_global: bool = False
 
-
+'''
+TODO:
+.global이 만든 빈 엔트리와 실제로 정의된 라벨을 구분할 수 없어요. 그래서 "정의 안 된 global" 검사와 중복 라벨 검사를 할 수 없어요. defined: bool 필드를 하나 두면 둘 다 해결돼요.
+'''
 
 class Oper(ABC):
     def __init__(self, name: str, operands: list[OperandType]):
