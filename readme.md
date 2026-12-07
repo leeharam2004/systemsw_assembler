@@ -57,7 +57,7 @@ AI를 사용하지 않은 부분은 noAI 브랜치, AI로 생성한 코드가 �
 
 AI에게 질문하거나 프로그램을 작성하는 과정에서 Claude 프로젝트 기능을 이용했는데, 주로 모르는 것을 물어봤던 프로젝트 전체 채팅은 공유가 불가능했고, GitHub 계정과 연동하여 코드 리뷰 및 작성을 담당한 프로젝트의 에이전트 채팅만 공유가 가능하여 아래에 공유 링크를 첨부합니다.
 
-https://claude.ai/code/project/thread/cshk\_01Czf3kktqjieicHmSXKY2i2FwWwHfzLYrd7aCd44S9XWs
+https://claude.ai/code/project/thread/cshk_01Czf3kktqjieicHmSXKY2i2FwWwHfzLYrd7aCd44S9XWs
 
 
 
