@@ -106,7 +106,7 @@ class DirectiveParser(Parser):
         # TODO: 나머지 지시어도 받아야됨
         
         else:
-            raise AsmError(self.line_no, "잘못된 Directive: {op}")
+            raise AsmError(self.line_no, f"잘못된 Directive: {op}")
 
         
 
@@ -118,12 +118,12 @@ class LabelParser(Parser):
             if Parser.shared_sym_table[name].defined:
                 raise AsmError(self.line_no, "label 중복")
             else:
-                Parser.shared_sym_table[name].define(section=Parser.current_mode, fadress=Parser.locctr[Parser.current_mode])
+                Parser.shared_sym_table[name].define(section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
     
         else:
             Parser.shared_sym_table[name] = SymEntry(defined=True, section=Parser.current_mode, faddress=Parser.locctr[Parser.current_mode])
             
-            
+        if DEBUG: print("label:", Parser.shared_sym_table[name])
 
         
 
@@ -160,7 +160,7 @@ def parse(file_in_path):
                         print(e); continue
                     raise
 
-                if DEBUG: print("label:", label)
+                
                 #TODO:여기다가 label 주소 저장하는거 써야될듯?
                 #어케할지 모르겠다
 
