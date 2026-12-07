@@ -25,6 +25,8 @@ class InsEntry:
     name: str
     line: int
     type: InsType
+    section: str
+    faddress: int
     label: Optional[str] = None
     rd: Optional[int] = None   # 5bit
     rs1: Optional[int] = None  # 5bit
@@ -34,7 +36,8 @@ class InsEntry:
 @dataclass
 class SymEntry:
     defined: bool
-    address: Optional[int] = None
+    section: Optional[str] = None # 시간없음, str로 possible values [text, data, bss] or None
+    faddress: Optional[int] = None
     ins: Optional[InsEntry] = None
     is_directive: bool = False # False면 label
     is_global: bool = False

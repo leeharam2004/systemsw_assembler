@@ -26,19 +26,25 @@ from instructions import InsType, InsEntry, SymEntry
 from instructions import OperandType as OT
 from isa_RV32 import OPTAB, REGS
 
+def _parser_error(line = None, msg = "Error"):
+    if DEBUG == 2:
+        print(f"{line}: {msg}")
+    else:
+        raise AsmError(line, msg)
 
 class Parser(ABC):
     shared_ins_table = []
     shared_sym_table = {}
     shared_data_table = []
     shared_bss_table = []
-    current_label = None
     current_mode = "text" # 시간없음, str로 possible values [text, data, bss]
+    locctr = {"text": 0, "data": 0, "bss": 0}
     def __init__(self, line_no: int):
         self.line_no = line_no
 
     @abstractmethod
     def parse_line(self, name, args):
+        # TODO: 여기(이 메서드의 모든 구현)서 sanitization 진행해야됨
         pass
 
 class InstructionParser(Parser):
@@ -54,9 +60,9 @@ class InstructionParser(Parser):
                 return
             raise AsmError(self.line_no)
 
-        if Parser.current_label is not None:
-            label = Parser.current_label
-            Parser.current_label = None
+        # if Parser.current_label is not None: 민라ㅓㅈㅂㄷ러ㅣㅏㅓㅣ수정!!!!!!!!!1
+        #     label = Parser.current_label
+        #     Parser.current_label = None
         else: label = None
 
         entry = InsEntry(name=name, line=self.line_no, type=op.type, label=label)
@@ -105,7 +111,7 @@ class DirectiveParser(Parser):
                     if arg in Parser.shared_sym_table:
                         Parser.shared_sym_table[arg].is_global=True
                     else:
-                        Parser.shared_sym_table[arg] = SymEntry(defined = False, is_directive=True, is_global=True)
+                        Parser.shared_sym_tablg] = SymEntry(defined = False, is_directive=True, is_global=True)
 
 
         
@@ -114,10 +120,13 @@ class DirectiveParser(Parser):
 
 class LabelParser(Parser):
     def parse_line(self, name, args):
-        if name not in Parser.shared_sym_table:
-            Parser.shared_sym_table[name] = SymEntry()
-        
-        Parser.current_label = name
+        if name in Parser.shared_sym_table:
+            if Parser.shared_sym_table[name].defined:
+                _parser_error(self.line_no, "label 중복")
+                return
+            else:
+            
+            
 
         
 
@@ -165,7 +174,7 @@ def parse(file_in_path):
             op = line[0]
             args = [s.strip() for s in line[1].split(',')] if len(line) > 1 else []
 
-            P.parse_line(op, args)
+            P.parse_line(op, args) # unsanitized!!!!
 
 
     return Parser.shared_sym_table, Parser.shared_ins_table
