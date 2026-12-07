@@ -27,7 +27,6 @@ class InsEntry:
     type: InsType
     section: str
     faddress: int
-    label: Optional[str] = None
     rd: Optional[int] = None   # 5bit
     rs1: Optional[int] = None  # 5bit
     rs2: Optional[int] = None  # 5bit
@@ -37,10 +36,19 @@ class InsEntry:
 class SymEntry:
     defined: bool
     section: Optional[str] = None # 시간없음, str로 possible values [text, data, bss] or None
-    faddress: Optional[int] = None
-    ins: Optional[InsEntry] = None
+    faddress: Optional[int] = None # fake(상대)address
     is_directive: bool = False # False면 label
+
+    # 일단 지금은 이거만 defined상관없이 값을 가질수 있음
     is_global: bool = False
+
+    def define(self, section = None, faddress = None, is_directive = False):
+        if self.defined:
+            raise RuntimeError("define called twice")
+        self.section = section
+        self.faddress = faddress
+        self.is_directive = is_directive
+        self.defined = True
 
 '''
 TODO:
